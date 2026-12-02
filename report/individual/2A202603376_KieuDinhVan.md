@@ -6,7 +6,7 @@
 - MSSV: 2A202603376
 - Lớp: L34-track2-H201
 - Repo bài nộp: https://github.com/vankd2307/K5-L3L4-Track2-DAY18-KieuDinhVan-2A202603376-Data-Pipelines
-- Commit được nộp: [bổ sung mã commit sau khi chốt]
+- Commit được nộp: 68c0c79 (chốt code M1–M5, log pytest và báo cáo; commit ngay sau chỉ điền mã này vào báo cáo)
 - Môi trường: Python 3.12.6, Windows 11, pytest 8.4.2
 
 ## 2. Tóm tắt cách làm
