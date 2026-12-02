@@ -403,13 +403,38 @@ def run_slot_hygiene_drill(
         4. Recovery A (Heartbeat): `resume_connector` -> `emit_heartbeat` -> measure `lag_after_heartbeat_bytes`.
         5. Recovery B (Long-term stop): `drop_replication_slot` -> `reclaim_wal` -> measure `retained_wal_after_drop_bytes`.
     """
-    # TODO 6: Replace placeholder with Slot Hygiene drill implementation.
-    _ = (wal_alert_threshold_bytes, noise_writes)
+    slot = "logix_cod_slot"
+
+    # 1) Tạo database + đặt "bookmark" (replication slot) ở đầu nhật ký WAL
+    db = SourceDatabase()
+    db.create_replication_slot(slot, start_lsn=0)
+
+    # 2) Tắt connector NHƯNG quên gỡ bookmark, rồi DB vẫn tiếp tục ghi
+    #    (bảng audit_noise không thuộc publication -> CDC không quan tâm,
+    #     nhưng WAL của nó vẫn bị giữ lại vì bookmark còn đứng ở LSN 0)
+    db.pause_connector(slot)
+    db.write_noise_events(count=noise_writes, bytes_each=4096)
+
+    # 3) Đo độ "tụt hậu" của bookmark (bao nhiêu byte WAL bị giữ lại)
+    lag_while_paused_bytes = db.get_slot_lag_bytes(slot)
+    alert_triggered = lag_while_paused_bytes > wal_alert_threshold_bytes
+
+    # 4) Cách cứu A — Heartbeat: bật lại connector, ghi 1 nhịp tim vào bảng
+    #    thuộc publication -> bookmark được dời tới cuối nhật ký
+    db.resume_connector(slot)
+    db.emit_heartbeat(slot)
+    lag_after_heartbeat_bytes = db.get_slot_lag_bytes(slot)
+
+    # 5) Cách cứu B — Ngừng hẳn connector: gỡ bookmark rồi dọn WAL cũ
+    db.drop_replication_slot(slot)
+    db.reclaim_wal()
+    retained_wal_after_drop_bytes = db.total_retained_wal_bytes()
+
     return {
-        "lag_while_paused_bytes": 0,
-        "alert_triggered": False,
-        "lag_after_heartbeat_bytes": -1,
-        "retained_wal_after_drop_bytes": -1,
+        "lag_while_paused_bytes": lag_while_paused_bytes,
+        "alert_triggered": alert_triggered,
+        "lag_after_heartbeat_bytes": lag_after_heartbeat_bytes,
+        "retained_wal_after_drop_bytes": retained_wal_after_drop_bytes,
     }
 
 
