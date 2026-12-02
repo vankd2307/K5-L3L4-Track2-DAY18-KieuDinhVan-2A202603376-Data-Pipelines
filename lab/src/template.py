@@ -461,13 +461,63 @@ def check_schema_evolution_backward(
         - breaking_fields: List[str]
         - reasons: List[str]
     """
-    # TODO 7: Implement BACKWARD compatibility check.
-    _ = (registry, subject, candidate_schema)
+    # 1) Lấy "mẫu đơn" mới nhất đã đăng ký
+    prev_schema = registry.get_latest_schema(subject)
+
+    # 2) Chưa có phiên bản nào -> phiên bản đầu tiên luôn được chấp nhận
+    if prev_schema is None:
+        version = registry.register_raw(subject, candidate_schema)
+        return {
+            "compatible": True,
+            "registered_version": version,
+            "breaking_fields": [],
+            "reasons": [],
+        }
+
+    # 3) Đổi danh sách trường thành dict {tên_trường: định_nghĩa} để tra cứu nhanh
+    prev_fields = {f["name"]: f for f in prev_schema.get("fields", [])}
+    new_fields = {f["name"]: f for f in candidate_schema.get("fields", [])}
+
+    breaking_fields: List[str] = []
+    reasons: List[str] = []
+
+    # 4) So sánh từng trường của mẫu đơn mới với mẫu cũ
+    for name, field in new_fields.items():
+        if name not in prev_fields:
+            # Trường MỚI: dữ liệu cũ không có trường này.
+            # Bắt buộc mà không có giá trị mặc định -> consumer mới không đọc được dữ liệu cũ
+            if field.get("required", False) and "default" not in field:
+                breaking_fields.append(name)
+                reasons.append(
+                    f"Field '{name}' is new, required and has no default "
+                    f"-> old records cannot be read by the new schema"
+                )
+        else:
+            # Trường CŨ: không được đổi kiểu dữ liệu
+            old_type = prev_fields[name].get("type")
+            new_type = field.get("type")
+            if new_type != old_type:
+                breaking_fields.append(name)
+                reasons.append(
+                    f"Field '{name}' changed type from '{old_type}' to '{new_type}'"
+                )
+
+    # 5) Có vi phạm -> từ chối, KHÔNG đăng ký
+    if breaking_fields:
+        return {
+            "compatible": False,
+            "registered_version": None,
+            "breaking_fields": breaking_fields,
+            "reasons": reasons,
+        }
+
+    # Không vi phạm -> đăng ký phiên bản mới
+    version = registry.register_raw(subject, candidate_schema)
     return {
-        "compatible": False,
-        "registered_version": None,
+        "compatible": True,
+        "registered_version": version,
         "breaking_fields": [],
-        "reasons": ["Not implemented yet"],
+        "reasons": [],
     }
 
 
