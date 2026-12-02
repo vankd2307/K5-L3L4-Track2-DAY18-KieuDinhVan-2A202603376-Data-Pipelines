@@ -127,9 +127,28 @@ def write_order_and_outbox_atomic(
     inserting the outbox record so the transaction rolls back BOTH writes.
     Return True on commit.
     """
-    # TODO 2: Replace placeholder with atomic transaction implementation.
-    _ = (db, order, event_id, event_type, fail_after_order)
-    return False
+    # Mọi lệnh bên trong "with" thuộc CÙNG 1 transaction:
+    # thoát bình thường -> COMMIT; có lỗi (exception) -> ROLLBACK tất cả
+    with db.transaction():
+        # Việc 1: lưu đơn hàng
+        db.insert_shipment(order)
+
+        # Giả lập sự cố xảy ra GIỮA hai việc (để test chứng minh rollback)
+        if fail_after_order:
+            raise RuntimeError("Simulated mid-tx failure")
+
+        # Việc 2: viết "tờ thông báo" vào bảng outbox
+        db.insert_outbox_event(
+            {
+                "id": event_id,                         # mã sự kiện (duy nhất)
+                "aggregatetype": "Shipment",            # loại đối tượng -> quyết định topic
+                "aggregateid": order["shipment_id"],    # mã đơn -> làm Kafka key
+                "type": event_type,                     # tên sự kiện, vd "ShipmentCreated"
+                "payload": order,                       # nội dung đơn hàng
+            }
+        )
+    # Ra khỏi "with" mà không lỗi = đã COMMIT thành công
+    return True
 
 
 def route_outbox_event(
@@ -145,9 +164,25 @@ def route_outbox_event(
         - Kafka message value: parsed JSON dict from outbox_record["payload"]
         - Headers: {"event_id": outbox_record["id"], "event_type": outbox_record["type"]}
     """
-    # TODO 3: Replace placeholder with broker.produce(...) call using Outbox Event Router rules.
-    _ = (outbox_record, topic_prefix)
-    return broker.produce("placeholder.topic", key="placeholder", value=None)
+    # Quy tắc 1: tên topic theo chuẩn Debezium Outbox Event Router
+    topic = f"{topic_prefix}.outbox.event.{outbox_record['aggregatetype']}"
+
+    # Quy tắc 2: key = mã đơn (đổi sang chuỗi cho chắc)
+    key = str(outbox_record["aggregateid"])
+
+    # Quy tắc 3: payload trong DB lưu dạng chuỗi JSON -> đổi lại thành dict
+    payload = outbox_record["payload"]
+    if isinstance(payload, str):
+        payload = json.loads(payload)
+
+    # Quy tắc 4: header mang theo mã sự kiện + loại sự kiện
+    headers = {
+        "event_id": outbox_record["id"],
+        "event_type": outbox_record["type"],
+    }
+
+    # Gửi lên "băng chuyền" Kafka, trả về message vừa gửi
+    return broker.produce(topic=topic, key=key, value=payload, headers=headers)
 
 
 # =============================================================================
